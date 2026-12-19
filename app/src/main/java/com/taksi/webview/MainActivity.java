@@ -73,4 +73,149 @@ public class MainActivity extends AppCompatActivity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-        webView.setWebViewClient(new WebView
+        webView.setWebViewClient(new WebViewClient());
+    }
+
+    private void clearSessionData() {
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.removeAllCookies(null);
+        cookieManager.flush();
+
+        WebStorage.getInstance().deleteAllData();
+        webView.clearCache(true);
+        webView.clearHistory();
+        webView.clearFormData();
+    }
+
+    private void applyUserAgent(String accountKey) {
+        int index = Math.abs(accountKey.hashCode()) % userAgents.length;
+        webView.getSettings().setUserAgentString(userAgents[index]);
+    }
+
+    private JSONObject getAccountsJson() {
+        try {
+            String raw = prefs.getString(KEY_ACCOUNTS, "{}");
+            return new JSONObject(raw);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private void saveAccountsJson(JSONObject obj) {
+        prefs.edit().putString(KEY_ACCOUNTS, obj.toString()).apply();
+    }
+
+    private void showAccountsDialog() {
+        JSONObject accounts = getAccountsJson();
+        List<String> names = new ArrayList<>();
+        Iterator<String> keys = accounts.keys();
+        while (keys.hasNext()) {
+            names.add(keys.next());
+        }
+
+        List<String> menuItems = new ArrayList<>();
+        menuItems.add("+ Mevcut Hesabı Kaydet");
+        for (String name : names) {
+            menuItems.add("Geçiş Yap: " + name);
+        }
+        if (!names.isEmpty()) {
+            menuItems.add("Hesap Sil...");
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Kayıtlı Hesaplar")
+                .setItems(menuItems.toArray(new String[0]), (dialog, which) -> {
+                    String selected = menuItems.get(which);
+                    if (selected.equals("+ Mevcut Hesabı Kaydet")) {
+                        showSaveAccountDialog();
+                    } else if (selected.equals("Hesap Sil...")) {
+                        showDeleteAccountDialog(names);
+                    } else {
+                        String accountName = selected.replace("Geçiş Yap: ", "");
+                        switchToAccount(accountName);
+                    }
+                })
+                .show();
+    }
+
+    private void showSaveAccountDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("Örn: Hesap 1");
+
+        new AlertDialog.Builder(this)
+                .setTitle("Hesabı Kaydet")
+                .setMessage("Bu hesaba bir isim ver:")
+                .setView(input)
+                .setPositiveButton("Kaydet", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "İsim boş olamaz", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    CookieManager.getInstance().flush();
+                    String cookies = CookieManager.getInstance().getCookie(TARGET_URL);
+                    if (cookies == null || cookies.isEmpty()) {
+                        Toast.makeText(this, "Kaydedilecek oturum bulunamadı", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        JSONObject accounts = getAccountsJson();
+                        accounts.put(name, cookies);
+                        saveAccountsJson(accounts);
+                        Toast.makeText(this, name + " kaydedildi", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Kayıt hatası", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("İptal", null)
+                .show();
+    }
+
+    private void switchToAccount(String accountName) {
+        try {
+            JSONObject accounts = getAccountsJson();
+            String cookieString = accounts.optString(accountName, "");
+            if (cookieString.isEmpty()) {
+                Toast.makeText(this, "Hesap verisi bulunamadı", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            clearSessionData();
+            applyUserAgent(accountName);
+
+            CookieManager cookieManager = CookieManager.getInstance();
+            String[] cookies = cookieString.split(";");
+            for (String cookie : cookies) {
+                cookieManager.setCookie(TARGET_URL, cookie.trim());
+            }
+            cookieManager.flush();
+
+            webView.loadUrl(TARGET_URL);
+            Toast.makeText(this, accountName + " açılıyor...", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Geçiş sırasında hata oluştu", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showDeleteAccountDialog(List<String> names) {
+        new AlertDialog.Builder(this)
+                .setTitle("Silinecek Hesabı Seç")
+                .setItems(names.toArray(new String[0]), (dialog, which) -> {
+                    String toDelete = names.get(which);
+                    JSONObject accounts = getAccountsJson();
+                    accounts.remove(toDelete);
+                    saveAccountsJson(accounts);
+                    Toast.makeText(this, toDelete + " silindi", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
